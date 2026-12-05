@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { PlaceSuggestion } from '../types.ts';
 import { filterLocalPlaces } from '../data/indianPlaces.ts';
+import { getPlaceSuggestions } from '../services/placesService.ts';
 
 interface TripPlannerBoxProps {
   from: string;
@@ -112,14 +113,9 @@ export const TripPlannerBox: React.FC<TripPlannerBoxProps> = ({
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/places/autocomplete?q=${encodeURIComponent(q)}`, {
-          signal: controller.signal,
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.suggestions) && data.suggestions.length > 0) {
-            setFromSuggestions(data.suggestions);
-          }
+        const suggestions = await getPlaceSuggestions(q, controller.signal);
+        if (!controller.signal.aborted && suggestions.length > 0) {
+          setFromSuggestions(suggestions);
         }
       } catch {
         // Keep instant local matches
@@ -158,14 +154,9 @@ export const TripPlannerBox: React.FC<TripPlannerBoxProps> = ({
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/places/autocomplete?q=${encodeURIComponent(q)}`, {
-          signal: controller.signal,
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.suggestions) && data.suggestions.length > 0) {
-            setToSuggestions(data.suggestions);
-          }
+        const suggestions = await getPlaceSuggestions(q, controller.signal);
+        if (!controller.signal.aborted && suggestions.length > 0) {
+          setToSuggestions(suggestions);
         }
       } catch {
         // Keep instant local matches

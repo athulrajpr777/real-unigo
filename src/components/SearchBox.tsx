@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { PlaceSuggestion } from '../types.ts';
 import { filterLocalPlaces } from '../data/indianPlaces.ts';
+import { getPlaceSuggestions } from '../services/placesService.ts';
 
 interface SearchBoxProps {
   from: string;
@@ -81,15 +82,9 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
       const controller = new AbortController();
       const timer = setTimeout(async () => {
         try {
-          const res = await fetch(
-            `/api/places/autocomplete?q=${encodeURIComponent(from.trim())}`,
-            { signal: controller.signal }
-          );
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data?.suggestions) && data.suggestions.length > 0) {
-              setFromSuggestions(data.suggestions);
-            }
+          const suggestions = await getPlaceSuggestions(from.trim(), controller.signal);
+          if (!controller.signal.aborted && suggestions.length > 0) {
+            setFromSuggestions(suggestions);
           }
         } catch {
           // Keep instant local matches if fetch fails or is aborted
@@ -122,15 +117,9 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
       const controller = new AbortController();
       const timer = setTimeout(async () => {
         try {
-          const res = await fetch(
-            `/api/places/autocomplete?q=${encodeURIComponent(to.trim())}`,
-            { signal: controller.signal }
-          );
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data?.suggestions) && data.suggestions.length > 0) {
-              setToSuggestions(data.suggestions);
-            }
+          const suggestions = await getPlaceSuggestions(to.trim(), controller.signal);
+          if (!controller.signal.aborted && suggestions.length > 0) {
+            setToSuggestions(suggestions);
           }
         } catch {
           // Keep instant local matches if fetch fails or is aborted

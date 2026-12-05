@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { ExploreDestination, PlaceSuggestion } from '../types.ts';
 import { filterLocalPlaces } from '../data/indianPlaces.ts';
+import { getPlaceSuggestions, getExploreDestinations } from '../services/placesService.ts';
 
 // Initial verified curated destinations in India connected via clean electrified transit
 export const INITIAL_EXPLORE_DESTINATIONS: ExploreDestination[] = [
@@ -153,14 +154,9 @@ export const ExplorePlacesView: React.FC<ExplorePlacesViewProps> = ({ onPlanTrip
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/places/autocomplete?q=${encodeURIComponent(q)}`, {
-          signal: controller.signal,
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data?.suggestions) && data.suggestions.length > 0) {
-            setSearchSuggestions(data.suggestions);
-          }
+        const suggestions = await getPlaceSuggestions(q, controller.signal);
+        if (!controller.signal.aborted && suggestions.length > 0) {
+          setSearchSuggestions(suggestions);
         }
       } catch {
         // Keep instant local matches
@@ -184,14 +180,9 @@ export const ExplorePlacesView: React.FC<ExplorePlacesViewProps> = ({ onPlanTrip
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/places/autocomplete?q=${encodeURIComponent(q)}`, {
-          signal: controller.signal,
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data?.suggestions) && data.suggestions.length > 0) {
-            setOriginSuggestions(data.suggestions);
-          }
+        const suggestions = await getPlaceSuggestions(q, controller.signal);
+        if (!controller.signal.aborted && suggestions.length > 0) {
+          setOriginSuggestions(suggestions);
         }
       } catch {
         // Keep instant local matches
@@ -245,15 +236,12 @@ export const ExplorePlacesView: React.FC<ExplorePlacesViewProps> = ({ onPlanTrip
     setActiveSearchedPlace(trimmed);
 
     try {
-      const response = await fetch(`/api/places/explore?location=${encodeURIComponent(trimmed)}`);
-      if (response.ok) {
-        const data = await response.json();
-        if (Array.isArray(data.destinations) && data.destinations.length > 0) {
-          setPlaces(data.destinations);
-          return;
-        }
+      const destinations = await getExploreDestinations(trimmed);
+      if (destinations.length > 0) {
+        setPlaces(destinations);
+        return;
       }
-      throw new Error('No remote explore results');
+      throw new Error('No explore results');
     } catch (err) {
       console.warn('Explore endpoint fallback activated:', err);
       const qLower = trimmed.toLowerCase();

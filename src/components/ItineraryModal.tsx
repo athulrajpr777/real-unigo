@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import type { RouteOption, RoutePlanResult, WeatherCondition } from '../types.ts';
 import { WeatherWidget } from './WeatherWidget.tsx';
+import { getRouteWeather } from '../services/weatherService.ts';
 import {
   X,
   Leaf,
@@ -50,14 +51,9 @@ export const ItineraryModal: React.FC<ItineraryModalProps> = ({ route, plan, onC
 
     setIsRefreshingWeather(true);
     try {
-      const res = await fetch(
-        `/api/weather?from=${encodeURIComponent(fromLoc)}&to=${encodeURIComponent(toLoc)}`
-      );
-      if (res.ok) {
-        const data = await res.json();
-        if (data.originWeather) setOriginWeather(data.originWeather);
-        if (data.destinationWeather) setDestinationWeather(data.destinationWeather);
-      }
+      const data = await getRouteWeather(fromLoc, toLoc);
+      if (data.originWeather) setOriginWeather(data.originWeather);
+      if (data.destinationWeather) setDestinationWeather(data.destinationWeather);
     } catch (err) {
       console.warn('Failed to refresh itinerary weather:', err);
     } finally {

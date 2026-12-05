@@ -1,103 +1,7 @@
-import { GoogleGenAI } from '@google/genai';
-import { POPULAR_INDIAN_PLACES } from '../data/indianPlaces.ts';
+import { filterLocalPlaces } from '../data/indianPlaces.ts';
 import type { PlaceSuggestion, ExploreDestination } from '../types.ts';
 
-function getGenAI(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.CUSTOM_GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-// Common Indian city/place aliases so typing "madras", "bangalore", "cochin", etc. matches seamlessly
-const PLACE_ALIASES: Record<string, string[]> = {
-  madras: ['chennai'],
-  chennai: ['madras'],
-  bangalore: ['bengaluru'],
-  bengaluru: ['bangalore'],
-  cochin: ['kochi', 'ernakulam'],
-  kochi: ['cochin', 'ernakulam'],
-  ernakulam: ['kochi', 'cochin'],
-  trivandrum: ['thiruvananthapuram'],
-  thiruvananthapuram: ['trivandrum'],
-  bombay: ['mumbai'],
-  mumbai: ['bombay'],
-  calcutta: ['kolkata'],
-  kolkata: ['calcutta'],
-  mysore: ['mysuru'],
-  mysuru: ['mysore'],
-  gurgaon: ['gurugram'],
-  gurugram: ['gurgaon'],
-  pondicherry: ['puducherry'],
-  puducherry: ['pondicherry'],
-  benares: ['varanasi'],
-  kashi: ['varanasi'],
-  thripunithura: ['tripunithura'],
-  tripunithura: ['thripunithura'],
-};
-
 const photonCache = new Map<string, { items: PlaceSuggestion[]; expiresAt: number }>();
-
-function expandQueryVariants(qLower: string): string[] {
-  const variants = [qLower];
-  for (const [alias, targets] of Object.entries(PLACE_ALIASES)) {
-    if (qLower.includes(alias)) {
-      for (const t of targets) {
-        variants.push(qLower.replace(alias, t));
-      }
-    }
-  }
-  return Array.from(new Set(variants));
-}
-
-export function matchLocalIndianPlaces(query: string, limit: number = 7): PlaceSuggestion[] {
-  const qLower = (query || '').trim().toLowerCase();
-  if (!qLower) return [];
-
-  const variants = expandQueryVariants(qLower);
-
-  const scored: { place: PlaceSuggestion; score: number }[] = [];
-
-  for (const place of POPULAR_INDIAN_PLACES) {
-    const p = place.primary.toLowerCase();
-    const s = place.secondary.toLowerCase();
-    const c = (place.city || '').toLowerCase();
-    const st = (place.state || '').toLowerCase();
-    const combined = `${p} ${s} ${c} ${st}`;
-
-    let bestScore = 0;
-
-    for (const variant of variants) {
-      if (p === variant || c === variant) {
-        bestScore = Math.max(bestScore, 100);
-      } else if (p.startsWith(variant) || c.startsWith(variant)) {
-        bestScore = Math.max(bestScore, 85);
-      } else if (p.includes(variant)) {
-        bestScore = Math.max(bestScore, 70);
-      } else if (c.includes(variant) || s.includes(variant) || st.includes(variant)) {
-        bestScore = Math.max(bestScore, 50);
-      } else {
-        const tokens = variant.split(/\s+/).filter((t) => t.length >= 2);
-        if (tokens.length > 1 && tokens.every((t) => combined.includes(t))) {
-          bestScore = Math.max(bestScore, 60);
-        }
-      }
-    }
-
-    if (bestScore > 0) {
-      scored.push({ place, score: bestScore });
-    }
-  }
-
-  scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, limit).map((item) => item.place);
-}
 
 function mapPhotonType(props: any): {
   type: PlaceSuggestion['type'];
@@ -171,7 +75,10 @@ function mapPhotonType(props: any): {
   return { type: 'locality', categoryLabel: 'Location in India' };
 }
 
-async function fetchPhotonSuggestions(query: string): Promise<PlaceSuggestion[]> {
+async function fetchPhotonSuggestions(
+  query: string,
+  externalSignal?: AbortSignal
+): Promise<PlaceSuggestion[]> {
   const clean = query.trim();
   if (clean.length < 2) return [];
 
@@ -181,14 +88,24 @@ async function fetchPhotonSuggestions(query: string): Promise<PlaceSuggestion[]>
     return cached.items;
   }
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 3500);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timeoutId);
+      return [];
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
   try {
     const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(clean)}&lat=20.5937&lon=78.9629&limit=6`;
     const response = await fetch(url, {
       headers: {
         Accept: 'application/json',
-        'User-Agent': 'UniGo-Sustainable-Transit/1.0',
       },
-      signal: AbortSignal.timeout(3500),
+      signal: controller.signal,
     });
 
     if (!response.ok) return [];
@@ -197,7 +114,6 @@ async function fetchPhotonSuggestions(query: string): Promise<PlaceSuggestion[]>
     const features = Array.isArray(data?.features) ? data.features : [];
     if (features.length === 0) return [];
 
-    // Prioritize Indian locations first while keeping valid matches
     const indianFeatures = features.filter(
       (f: any) =>
         f?.properties?.countrycode === 'IN' ||
@@ -245,27 +161,31 @@ async function fetchPhotonSuggestions(query: string): Promise<PlaceSuggestion[]>
     return results;
   } catch {
     return [];
+  } finally {
+    clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
-export async function getPlaceSuggestions(query: string): Promise<PlaceSuggestion[]> {
+export async function getPlaceSuggestions(
+  query: string,
+  signal?: AbortSignal
+): Promise<PlaceSuggestion[]> {
   const q = (query || '').trim();
-  if (!q) {
-    return [];
-  }
+  if (!q) return [];
 
-  // 1. Instant local search against verified Indian transit & landmark dictionary
-  const localMatches = matchLocalIndianPlaces(q, 6);
-
-  // If fewer than 2 characters, return immediate local matches only
+  // 1. Instant local dictionary matches
+  const localMatches = filterLocalPlaces(q, 6);
   if (q.length < 2) {
     return localMatches;
   }
 
-  // 2. Query free OpenStreetMap Photon API (no paid key needed)
-  const photonMatches = await fetchPhotonSuggestions(q);
+  // 2. OpenStreetMap Photon API (client-side, free)
+  const photonMatches = await fetchPhotonSuggestions(q, signal);
 
-  // 3. Merge local dictionary matches + Photon results cleanly (deduped by primary + city)
+  // 3. Merge and deduplicate
   const combined: PlaceSuggestion[] = [...localMatches];
   const seen = new Set(
     localMatches.map((m) => `${m.primary.toLowerCase()}|${(m.city || '').toLowerCase()}`)
@@ -640,7 +560,6 @@ export const CURATED_EXPLORE_DATABASE: ExploreDestination[] = [
   },
 ];
 
-// Map sub-hubs/aliases to curated city keys for rich offline matching
 const SUBURB_TO_CITY: Record<string, string> = {
   kakkanad: 'kochi',
   infopark: 'kochi',
@@ -683,100 +602,13 @@ const SUBURB_TO_CITY: Record<string, string> = {
   panjim: 'goa',
 };
 
-function extractJsonArray(rawText: string): any[] | null {
-  const cleaned = rawText
-    .replace(/```json\s*/gi, '')
-    .replace(/```\s*/g, '')
-    .trim();
-
-  try {
-    const direct = JSON.parse(cleaned);
-    if (Array.isArray(direct)) return direct;
-  } catch {
-    // Try extracting outermost [...]
-  }
-
-  const start = cleaned.indexOf('[');
-  const end = cleaned.lastIndexOf(']');
-  if (start !== -1 && end > start) {
-    try {
-      const sliced = JSON.parse(cleaned.slice(start, end + 1));
-      if (Array.isArray(sliced)) return sliced;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
 export async function getExploreDestinations(query: string): Promise<ExploreDestination[]> {
   const q = (query || '').trim();
   if (!q) {
     return CURATED_EXPLORE_DATABASE.slice(0, 8);
   }
 
-  // 1. Try Gemini 2.5 Flash with Google Search grounding when GEMINI_API_KEY is available
-  try {
-    const ai = getGenAI();
-    if (ai) {
-      const prompt = `You are an expert sustainable travel and eco-tourism guide for India.
-The user wants to explore attractions in or near: "${q}".
-Use Google Search grounding to verify 4 to 6 authentic, popular or scenic attractions, parks, historic monuments, cultural centers, or eco-tourism landmarks located in or nearest to "${q}".
-For each attraction, provide practical, low-carbon public transit connectivity (such as local metro/suburban rail, Water Metro, electric city bus, electric auto-rickshaw feeder, cycling paths, or walking corridors).
-
-Return ONLY a raw JSON array (no markdown fences, no commentary) of objects with these exact string/array properties:
-[
-  {
-    "name": "Exact attraction name",
-    "city": "City or district",
-    "state": "State or region",
-    "category": "Short 2-4 word category",
-    "description": "2-3 engaging sentences describing the landmark and sustainable access.",
-    "highlightTransit": "Real transit connectivity (e.g. Kochi Water Metro / Metro Line 1 / Electric Bus)",
-    "sampleFrom": "Well-known departure hub in that area",
-    "co2SavingsPreview": "Realistic CO2 savings string e.g. '3.4 kg CO₂ saved'",
-    "tags": ["Tag 1", "Tag 2", "Tag 3"]
-  }
-]`;
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
-      });
-
-      if (response.text) {
-        const parsed = extractJsonArray(response.text);
-        if (parsed && parsed.length > 0) {
-          return parsed
-            .filter((item) => item && item.name && item.description)
-            .map((item, idx) => ({
-              id: `gemini-exp-${Date.now()}-${idx}`,
-              name: String(item.name),
-              city: String(item.city || q),
-              state: String(item.state || ''),
-              category: String(item.category || 'Scenic Landmark'),
-              description: String(item.description),
-              highlightTransit: String(
-                item.highlightTransit || 'Electric City Bus / Metro Feeder'
-              ),
-              sampleFrom: String(item.sampleFrom || `${q} Transit Hub`),
-              co2SavingsPreview: String(item.co2SavingsPreview || '2.8 kg CO₂ saved'),
-              tags:
-                Array.isArray(item.tags) && item.tags.length > 0
-                  ? item.tags.map(String).slice(0, 3)
-                  : ['Clean Transit', 'Eco Tourism'],
-            }));
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('Gemini explore attractions fallback activated:', err);
-  }
-
-  // 2. Fallback: Match curated database (including city/suburb/alias mapping)
+  // 1. Match curated database (including city/suburb/alias mapping)
   const qLower = q.toLowerCase();
   let effectiveQuery = qLower;
   for (const [suburb, mappedCity] of Object.entries(SUBURB_TO_CITY)) {
@@ -805,7 +637,7 @@ Return ONLY a raw JSON array (no markdown fences, no commentary) of objects with
     return matchedCurated;
   }
 
-  // 3. Smart Photon-enriched dynamic attraction fallback for any Indian town/region
+  // 2. Enrich with Photon API for any Indian town/city/landmark not in curated DB
   let cityLabel = q.charAt(0).toUpperCase() + q.slice(1);
   let stateLabel = 'India';
   try {
@@ -815,7 +647,7 @@ Return ONLY a raw JSON array (no markdown fences, no commentary) of objects with
       stateLabel = photonHits[0].state || stateLabel;
     }
   } catch {
-    // Ignore
+    // Keep formatted query name
   }
 
   return [

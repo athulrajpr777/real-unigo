@@ -22,6 +22,7 @@ import type {
   SavedCommute,
 } from './types.ts';
 import { getTabFromPathname, syncUrlForTab } from './utils/navigation.ts';
+import { planSustainableRoute } from './services/routePlannerService.ts';
 import { AlertCircle, Leaf, Sparkles, Compass } from 'lucide-react';
 import enhancedPapercraftBg from './assets/images/blue_sky_bg_1788460246700-Picsart-AiImageEnhancer.jpg';
 
@@ -135,26 +136,13 @@ export default function App() {
     const timeVal = customTime || departureTime;
 
     try {
-      const response = await fetch('/api/routes', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: origin,
-          to: destination,
-          travelDate: dateVal,
-          passengerCount: paxVal,
-          departureTime: timeVal,
-        }),
+      const data: RoutePlanResult = await planSustainableRoute({
+        from: origin,
+        to: destination,
+        travelDate: dateVal,
+        passengerCount: paxVal,
+        departureTime: timeVal,
       });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => null);
-        throw new Error(errorData?.error || `Request failed with status ${response.status}`);
-      }
-
-      const data: RoutePlanResult = await response.json();
       setCurrentPlan(data);
       setSelectedPreference('all');
 
